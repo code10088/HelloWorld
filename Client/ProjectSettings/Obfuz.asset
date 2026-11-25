@@ -22,7 +22,8 @@ MonoBehaviour:
     assembliesToObfuscate:
     - MainAssembly
     - HotAssembly
-    nonObfuscatedButReferencingObfuscatedAssemblies: []
+    nonObfuscatedButReferencingObfuscatedAssemblies:
+    - C:/Program Files/Unity 6000.5.3f1/Editor/Data/BCLExtensions/runtime/netstandard2.1
     additionalAssemblySearchPaths: []
     obfuscateObfuzRuntime: 1
   obfuscationPassSettings:

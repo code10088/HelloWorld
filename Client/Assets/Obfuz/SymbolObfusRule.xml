@@ -1,4 +1,8 @@
 <obfuz>
+  <assembly name="MainAssembly">
+    <type name="Singleton`1" obName="0" classType="class" applyToMembers="*">
+    </type>
+  </assembly>
   <assembly name="HotAssembly">
     <type name="GameStart" obName="0" classType="class">
       <method name="Init" obName="0"/>
