@@ -1,9 +1,7 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
-using UnityEngine.Networking;
 
 public class Downloader : Singleton<Downloader>, SingletonInterface
 {
@@ -50,6 +48,7 @@ public class Downloader : Singleton<Downloader>, SingletonInterface
         if (all.Count == 0 && group.Count == 0)
         {
             Driver.Instance.Remove(updateId);
+            updateId = -1;
         }
     }
 
@@ -114,93 +113,52 @@ public class Downloader : Singleton<Downloader>, SingletonInterface
         }
         public void Start()
         {
-#if UNITY_WEBGL
-            Driver.Instance.StartCoroutine(Request());
-#else
             Driver.Instance.StartTask(Request, Finish, priority: 0);
-#endif
         }
-#if UNITY_WEBGL
-        private IEnumerator Request()
-        {
-            var uwr = UnityWebRequest.Head(url);
-            uwr.timeout = timeout * 1000;
-            yield return uwr.SendWebRequest();
-            if (uwr.result == UnityWebRequest.Result.Success)
-            {
-                fileLength = long.Parse(uwr.GetResponseHeader("Content-Length"));
-                result = new byte[fileLength];
-                uwr = UnityWebRequest.Get(url);
-                uwr.timeout = timeout * 1000;
-                long saveLength = !string.IsNullOrEmpty(path) && File.Exists(path) ? new FileInfo(path).Length : 0;
-                uwr.SetRequestHeader("Range", $"bytes={saveLength}-{fileLength}");
-                yield return uwr.SendWebRequest();
-
-                int l = 0;
-                while (l < fileLength)
-                {
-                    var data = uwr.downloadHandler.data;
-                    Buffer.BlockCopy(data, 0, result, l, data.Length);
-                    l += data.Length;
-                    downloadedLength = Math.Max(l, downloadedLength);//防止进度条倒退
-                    yield return 0;
-                }
-                uwr.Abort();
-
-                if (!string.IsNullOrEmpty(path))
-                {
-                    FileStream fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite);
-                    fs.Write(result, (int)saveLength, result.Length);
-                    fs.Flush();
-                    result = new byte[fs.Length];
-                    fs.Read(result, 0, result.Length);
-                    fs.Dispose();
-                }
-                Finish();
-            }
-            else
-            {
-                uwr.Abort();
-                result = null;
-                if (++retry > GameSetting.retryTime) yield break;
-                Start();
-            }
-        }
-#else
         private void Request(object o)
         {
             var hwr = WebRequest.Create(url) as HttpWebRequest;
             hwr.Timeout = timeout * 1000;
             hwr.Method = WebRequestMethods.File.DownloadFile;
-            long saveLength = !string.IsNullOrEmpty(path) && File.Exists(path) ? new FileInfo(path).Length : 0;
-            hwr.AddRange(saveLength);
+            long save = !string.IsNullOrEmpty(path) && File.Exists(path) ? new FileInfo(path).Length : 0;
+            hwr.AddRange(save);
             var hwb = hwr.GetResponse() as HttpWebResponse;
             if (hwb.StatusCode == HttpStatusCode.PartialContent)
             {
-                fileLength = hwb.ContentLength;
-                Stream stream = hwb.GetResponseStream();
-                result = new byte[fileLength];
-
-                int l = 0;
-                while (l < fileLength)
+                long remain = hwb.ContentLength;
+                fileLength = save + remain;
+                var stream = hwb.GetResponseStream();
+                if (string.IsNullOrEmpty(path))
                 {
-                    int _l = stream.Read(result, l, result.Length);
-                    if (_l <= 0) break;
-                    l += _l;
-                    downloadedLength = Math.Max(l, downloadedLength);//防止进度条倒退
+                    result = new byte[remain];
+                    int l = 0;
+                    while (l < remain)
+                    {
+                        int _l = stream.Read(result, l, result.Length - l);
+                        if (_l <= 0) break;
+                        l += _l;
+                        downloadedLength = Math.Max(l, downloadedLength);//防止进度条倒退
+                    }
                 }
-                hwb.Dispose();
-                hwr.Abort();
-
-                if (!string.IsNullOrEmpty(path))
+                else
                 {
-                    FileStream fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite);
-                    fs.Write(result, (int)saveLength, result.Length);
-                    fs.Flush();
-                    result = new byte[fs.Length];
-                    fs.Read(result, 0, result.Length);
+                    var mode = save == 0 ? FileMode.Create : FileMode.Append;
+                    var fs = new FileStream(path, mode, FileAccess.Write, FileShare.Read);
+                    var buf = new byte[64 * 1024];
+                    int l = 0;
+                    while (l < remain)
+                    {
+                        int _l = stream.Read(buf, 0, buf.Length);
+                        if (_l <= 0) break;
+                        fs.Write(buf, 0, _l);
+                        l += _l;
+                        downloadedLength = Math.Max(save + l, downloadedLength);
+                    }
                     fs.Dispose();
                 }
+                stream.Dispose();
+                hwb.Dispose();
+                hwr.Abort();
             }
             else
             {
@@ -211,7 +169,6 @@ public class Downloader : Singleton<Downloader>, SingletonInterface
                 Request(null);
             }
         }
-#endif
         private void Finish()
         {
             Instance.count--;
