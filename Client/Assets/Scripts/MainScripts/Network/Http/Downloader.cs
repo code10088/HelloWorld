@@ -45,7 +45,7 @@ public class Downloader : Singleton<Downloader>, SingletonInterface
         {
             group[i].Update();
         }
-        if (all.Count == 0 && group.Count == 0)
+        if (count == 0)
         {
             Driver.Instance.Remove(updateId);
             updateId = -1;
@@ -120,53 +120,94 @@ public class Downloader : Singleton<Downloader>, SingletonInterface
             var hwr = WebRequest.Create(url) as HttpWebRequest;
             hwr.Timeout = timeout * 1000;
             hwr.Method = WebRequestMethods.File.DownloadFile;
-            long save = !string.IsNullOrEmpty(path) && File.Exists(path) ? new FileInfo(path).Length : 0;
-            hwr.AddRange(save);
-            var hwb = hwr.GetResponse() as HttpWebResponse;
-            if (hwb.StatusCode == HttpStatusCode.PartialContent)
+            if (string.IsNullOrEmpty(path))
             {
-                long remain = hwb.ContentLength;
-                fileLength = save + remain;
-                var stream = hwb.GetResponseStream();
-                if (string.IsNullOrEmpty(path))
+                try
                 {
-                    result = new byte[remain];
-                    int l = 0;
-                    while (l < remain)
+                    using (var hwb = hwr.GetResponse() as HttpWebResponse)
                     {
-                        int _l = stream.Read(result, l, result.Length - l);
-                        if (_l <= 0) break;
-                        l += _l;
-                        downloadedLength = Math.Max(l, downloadedLength);//防止进度条倒退
+                        if (hwb.StatusCode == HttpStatusCode.OK || hwb.StatusCode == HttpStatusCode.PartialContent)
+                        {
+                            fileLength = hwb.ContentLength;
+                            result = new byte[fileLength];
+                            using (var stream = hwb.GetResponseStream())
+                            {
+                                int l = 0;
+                                while (l < fileLength)
+                                {
+                                    int _l = stream.Read(result, l, result.Length - l);
+                                    if (_l <= 0) break;
+                                    l += _l;
+                                    downloadedLength = Math.Max(l, downloadedLength);//防止进度条倒退
+                                }
+                            }
+                        }
                     }
+                    hwr.Abort();
                 }
-                else
+                catch (WebException ex) when (ex.Status == WebExceptionStatus.Timeout)
                 {
-                    var mode = save == 0 ? FileMode.Create : FileMode.Append;
-                    var fs = new FileStream(path, mode, FileAccess.Write, FileShare.Read);
-                    var buf = new byte[64 * 1024];
-                    int l = 0;
-                    while (l < remain)
-                    {
-                        int _l = stream.Read(buf, 0, buf.Length);
-                        if (_l <= 0) break;
-                        fs.Write(buf, 0, _l);
-                        l += _l;
-                        downloadedLength = Math.Max(save + l, downloadedLength);
-                    }
-                    fs.Dispose();
+                    hwr.Abort();
+                    result = null;
+                    if (++retry > GameSetting.retryTime) return;
+                    Request(null);
                 }
-                stream.Dispose();
-                hwb.Dispose();
-                hwr.Abort();
+                catch (Exception ex)
+                {
+                    hwr.Abort();
+                }
             }
             else
             {
-                hwb.Dispose();
-                hwr.Abort();
-                result = null;
-                if (++retry > GameSetting.retryTime) return;
-                Request(null);
+                try
+                {
+                    var exist = File.Exists(path);
+                    long save = exist ? new FileInfo(path).Length : 0;
+                    hwr.AddRange(save);
+                    using (var hwb = hwr.GetResponse() as HttpWebResponse)
+                    {
+                        if (hwb.StatusCode == HttpStatusCode.OK && exist)
+                        {
+                            File.Delete(path);
+                            exist = false;
+                            save = 0;
+                        }
+                        if (hwb.StatusCode == HttpStatusCode.OK || hwb.StatusCode == HttpStatusCode.PartialContent)
+                        {
+                            long remain = hwb.ContentLength;
+                            fileLength = save + remain;
+                            using (var stream = hwb.GetResponseStream())
+                            {
+                                var mode = exist ? FileMode.Append : FileMode.Create;
+                                using (var fs = new FileStream(path, mode, FileAccess.Write, FileShare.Read))
+                                {
+                                    var buf = new byte[64 * 1024];
+                                    int l = 0;
+                                    while (l < remain)
+                                    {
+                                        int _l = stream.Read(buf, 0, buf.Length);
+                                        if (_l <= 0) break;
+                                        fs.Write(buf, 0, _l);
+                                        l += _l;
+                                        downloadedLength = Math.Max(save + l, downloadedLength);
+                                    }
+                                }
+                            }
+                        }
+                        hwr.Abort();
+                    }
+                }
+                catch (WebException ex) when (ex.Status == WebExceptionStatus.Timeout)
+                {
+                    hwr.Abort();
+                    result = null;
+                    if (++retry > GameSetting.retryTime) return;
+                    Request(null);
+                }
+                catch (Exception ex)
+                {
+                    hwr.Abort();
+                }
             }
         }
         private void Finish()
